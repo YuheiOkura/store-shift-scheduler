@@ -1,13 +1,19 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
+  Calendar,
   CalendarRange,
   CheckCheck,
+  ChevronLeft,
+  ChevronRight,
   Eraser,
+  Lightbulb,
   Pencil,
   Sparkles,
+  Table2,
   X,
 } from 'lucide-react';
 import {
+  EMPLOYMENT_LABELS,
   makeCellKey,
   type CalendarDay,
   type PreferenceMap,
@@ -32,6 +38,7 @@ const WEEKDAYS = ['日', '月', '火', '水', '木', '金', '土'] as const;
 const TIME_OPTIONS = generateTimeOptions('08:00', '22:00', 30);
 
 type StampId = 'full' | 'early' | 'mid' | 'late' | 'off' | 'edit';
+type PrefViewMode = 'calendar' | 'matrix';
 
 interface StampDef {
   id: StampId;
@@ -48,6 +55,7 @@ interface PreferenceGridProps {
   settings: StoreSettings;
   onUpdatePreferences: (next: PreferenceMap) => void;
   onGenerateSchedule: () => void;
+  onOpenGuide: () => void;
 }
 
 export function PreferenceGrid({
@@ -57,9 +65,18 @@ export function PreferenceGrid({
   settings,
   onUpdatePreferences,
   onGenerateSchedule,
+  onOpenGuide,
 }: PreferenceGridProps) {
   const [activeStamp, setActiveStamp] = useState<StampId>('full');
   const [isPainting, setIsPainting] = useState(false);
+  const [viewMode, setViewMode] = useState<PrefViewMode>(() =>
+    typeof window !== 'undefined' && window.innerWidth <= 820
+      ? 'calendar'
+      : 'matrix',
+  );
+  const [selectedStaffId, setSelectedStaffId] = useState<string>(
+    () => staffList[0]?.id ?? '',
+  );
 
   // 個別時間編集モーダル
   const [editingCell, setEditingCell] = useState<{
@@ -79,6 +96,13 @@ export function PreferenceGrid({
     start: string;
     end: string;
   } | null>(null);
+
+  const selectedStaffIndex = useMemo(() => {
+    const idx = staffList.findIndex((s) => s.id === selectedStaffId);
+    return idx >= 0 ? idx : 0;
+  }, [staffList, selectedStaffId]);
+
+  const activeStaff = staffList[selectedStaffIndex] ?? staffList[0];
 
   const stamps: StampDef[] = useMemo(
     () => [
@@ -136,7 +160,7 @@ export function PreferenceGrid({
       {
         id: 'edit',
         label: '時間指定',
-        sub: 'セル詳細入力',
+        sub: '自由入力',
         color: '#c85a3f',
       },
     ],
@@ -144,9 +168,9 @@ export function PreferenceGrid({
   );
 
   useEffect(() => {
-    const handleMouseUp = () => setIsPainting(false);
-    window.addEventListener('mouseup', handleMouseUp);
-    return () => window.removeEventListener('mouseup', handleMouseUp);
+    const handlePointerUp = () => setIsPainting(false);
+    window.addEventListener('pointerup', handlePointerUp);
+    return () => window.removeEventListener('pointerup', handlePointerUp);
   }, []);
 
   const applyStampToCell = (staffId: string, date: string) => {
@@ -182,7 +206,20 @@ export function PreferenceGrid({
     }
   };
 
-  const handleCellMouseDown = (staff: Staff, day: CalendarDay) => {
+  const handleCellTapOrClick = (staff: Staff, day: CalendarDay) => {
+    if (activeStamp === 'edit') {
+      openEditModal(staff, day);
+      return;
+    }
+    applyStampToCell(staff.id, day.date);
+  };
+
+  const handleMatrixPointerDown = (
+    e: React.PointerEvent,
+    staff: Staff,
+    day: CalendarDay,
+  ) => {
+    if (e.pointerType !== 'mouse') return;
     if (activeStamp === 'edit') {
       openEditModal(staff, day);
       return;
@@ -191,8 +228,14 @@ export function PreferenceGrid({
     applyStampToCell(staff.id, day.date);
   };
 
-  const handleCellMouseEnter = (staff: Staff, day: CalendarDay) => {
-    if (!isPainting || activeStamp === 'edit') return;
+  const handleMatrixPointerEnter = (
+    e: React.PointerEvent,
+    staff: Staff,
+    day: CalendarDay,
+  ) => {
+    if (e.pointerType !== 'mouse' || !isPainting || activeStamp === 'edit') {
+      return;
+    }
     applyStampToCell(staff.id, day.date);
   };
 
@@ -247,6 +290,26 @@ export function PreferenceGrid({
     setBulkModal(null);
   };
 
+  const handleFillStaffAvailable = (staffId: string) => {
+    const next = { ...preferences };
+    for (const d of days) {
+      next[makeCellKey(staffId, d.date)] = {
+        type: 'available',
+        start: settings.openTime,
+        end: settings.closeTime,
+      };
+    }
+    onUpdatePreferences(next);
+  };
+
+  const handleClearStaff = (staffId: string) => {
+    const next = { ...preferences };
+    for (const d of days) {
+      next[makeCellKey(staffId, d.date)] = { type: 'off' };
+    }
+    onUpdatePreferences(next);
+  };
+
   const handleFillAllAvailable = () => {
     const next: PreferenceMap = {};
     for (const st of staffList) {
@@ -285,7 +348,6 @@ export function PreferenceGrid({
     return 'pref-pill-custom';
   };
 
-  // 日別の出勤可能人数を集計
   const availableCountByDate = useMemo(() => {
     const counts: Record<string, number> = {};
     for (const day of days) {
@@ -299,28 +361,116 @@ export function PreferenceGrid({
     return counts;
   }, [days, staffList, preferences]);
 
+  const staffAvailableCounts = useMemo(() => {
+    const counts: Record<string, number> = {};
+    for (const st of staffList) {
+      let c = 0;
+      for (const d of days) {
+        if (preferences[makeCellKey(st.id, d.date)]?.type === 'available') {
+          c++;
+        }
+      }
+      counts[st.id] = c;
+    }
+    return counts;
+  }, [days, staffList, preferences]);
+
+  const leadingEmptyDays = days[0]?.dayOfWeek ?? 0;
+
   return (
     <section aria-label="勤務希望時間の入力">
+      {/* ワンポイントガイドバー */}
+      <div className="step-guide-banner">
+        <div className="step-guide-text">
+          <Lightbulb size={16} className="step-guide-icon" />
+          <span>
+            <strong>STEP 2：</strong>
+            ① スタンプを選ぶ → ② 日付をタップして希望を入力 → ③「シフトを自動生成」を押します。
+          </span>
+        </div>
+        <button
+          type="button"
+          className="step-guide-link"
+          onClick={onOpenGuide}
+        >
+          詳しい使い方を見る
+        </button>
+      </div>
+
       <div className="page-intro">
         <div>
           <h2>スタッフ勤務希望の入力</h2>
           <p>
-            下のスタンプを選んでセルをクリック（またはドラッグ）すると素早く入力できます。ダブルクリックまたは「時間指定」モードで任意の時間帯を入力できます。
+            スタンプを選んで日付をタップするだけで希望時間を入力できます。「曜日一括」を使えば固定シフトも一瞬で反映できます。
           </p>
         </div>
-        <button
-          id="btn-generate-schedule-primary"
-          type="button"
-          className="btn btn-primary btn-lg"
-          onClick={onGenerateSchedule}
-        >
-          <Sparkles size={16} />
-          この希望でシフトを自動生成
-        </button>
+        <div id="tour-generate-btn" className="intro-cta-wrap">
+          <button
+            id="btn-generate-schedule-primary"
+            type="button"
+            className="btn btn-primary btn-lg mobile-full-btn"
+            onClick={onGenerateSchedule}
+          >
+            <Sparkles size={16} />
+            この希望でシフトを自動生成
+          </button>
+        </div>
+      </div>
+
+      {/* 表示モード切替バー（スマホ最適なカレンダー入力 / 全体一覧表） */}
+      <div className="view-mode-bar">
+        <div className="segmented-control" role="tablist" aria-label="希望入力の表示形式">
+          <button
+            id="btn-pref-view-calendar"
+            type="button"
+            role="tab"
+            aria-selected={viewMode === 'calendar'}
+            className={`segment-btn ${viewMode === 'calendar' ? 'active' : ''}`}
+            onClick={() => setViewMode('calendar')}
+          >
+            <Calendar size={14} />
+            スタッフ別カレンダー
+          </button>
+          <button
+            id="btn-pref-view-matrix"
+            type="button"
+            role="tab"
+            aria-selected={viewMode === 'matrix'}
+            className={`segment-btn ${viewMode === 'matrix' ? 'active' : ''}`}
+            onClick={() => setViewMode('matrix')}
+          >
+            <Table2 size={14} />
+            全体一覧表
+          </button>
+        </div>
+
+        <div className="bulk-global-actions">
+          <button
+            id="btn-fill-all-ok"
+            type="button"
+            className="btn btn-secondary btn-sm"
+            onClick={handleFillAllAvailable}
+          >
+            <CheckCheck size={14} />
+            全員を終日OK
+          </button>
+          <button
+            id="btn-clear-all-prefs"
+            type="button"
+            className="btn btn-ghost btn-sm"
+            onClick={handleClearAll}
+          >
+            <Eraser size={14} />
+            全員休み
+          </button>
+        </div>
       </div>
 
       {/* スタンプツールバー */}
-      <div className="stamp-toolbar">
+      <div className="stamp-toolbar" id="tour-stamp-bar">
+        <div className="stamp-toolbar-label">
+          入力スタンプを選択（選んだスタンプで日付をタップ）：
+        </div>
         <div className="stamp-list" role="radiogroup" aria-label="入力スタンプ選択">
           {stamps.map((stamp) => (
             <button
@@ -340,226 +490,434 @@ export function PreferenceGrid({
                   style={{ background: stamp.color }}
                 />
               )}
-              <span>{stamp.label}</span>
-              <span
-                className="mono"
-                style={{ fontSize: 10.5, opacity: 0.72, fontWeight: 500 }}
-              >
-                {stamp.sub}
+              <span className="stamp-btn-text">
+                <span>{stamp.label}</span>
+                <span className="mono stamp-sub-time">{stamp.sub}</span>
               </span>
             </button>
           ))}
         </div>
-
-        <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-          <button
-            id="btn-fill-all-ok"
-            type="button"
-            className="btn btn-secondary btn-sm"
-            onClick={handleFillAllAvailable}
-          >
-            <CheckCheck size={14} />
-            全員を終日OKにする
-          </button>
-          <button
-            id="btn-clear-all-prefs"
-            type="button"
-            className="btn btn-ghost btn-sm"
-            onClick={handleClearAll}
-          >
-            <Eraser size={14} />
-            全て休みにリセット
-          </button>
-        </div>
       </div>
 
-      {/* 希望入力マトリクス */}
-      <div className="matrix-card">
-        <div className="matrix-scroll">
-          <table className="matrix-table">
-            <thead>
-              <tr>
-                <th className="col-sticky-left">
-                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                    <span>スタッフ（曜日一括入力）</span>
-                  </div>
-                </th>
-                {days.map((day) => {
-                  const isBusy = settings.busyDates.includes(day.date);
-                  const isRed = day.dayOfWeek === 0 || day.isHoliday;
-                  const isBlue = day.dayOfWeek === 6 && !day.isHoliday;
-                  return (
-                    <th
-                      key={day.date}
-                      className={
-                        isBusy
-                          ? 'day-col-busy'
-                          : isRed
-                            ? 'day-col-weekend'
-                            : isBlue
-                              ? 'day-col-sat'
-                              : ''
-                      }
-                      title={day.holidayName ?? undefined}
-                    >
-                      <div className={`day-num ${isRed ? 'day-sun' : isBlue ? 'day-sat' : ''}`}>
-                        {day.dayOfMonth}
-                      </div>
-                      <div className={`day-dow ${isRed ? 'day-sun' : isBlue ? 'day-sat' : ''}`}>
-                        {day.weekdayLabel}
-                        {day.isHoliday ? '祝' : ''}
-                      </div>
-                      {isBusy && <div className="day-busy-tag">繁忙</div>}
-                    </th>
-                  );
-                })}
-                <th className="col-summary">希望日数</th>
-              </tr>
-            </thead>
+      {viewMode === 'calendar' && activeStaff ? (
+        /* スマホでも横スクロール不要のスタッフ別7列カレンダー入力 */
+        <div className="card staff-calendar-card">
+          {/* スタッフ切替ピルバー */}
+          <div className="staff-switcher-strip" role="tablist" aria-label="入力するスタッフを選択">
+            {staffList.map((st) => {
+              const isSelected = st.id === activeStaff.id;
+              return (
+                <button
+                  key={st.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={isSelected}
+                  className={`staff-pill-tab ${isSelected ? 'active' : ''}`}
+                  onClick={() => setSelectedStaffId(st.id)}
+                >
+                  <span
+                    className="staff-avatar-dot"
+                    style={{
+                      background:
+                        STAFF_COLORS[st.colorIndex % STAFF_COLORS.length],
+                    }}
+                  />
+                  <span className="staff-pill-name">{st.name}</span>
+                  <span className="staff-pill-count mono">
+                    {staffAvailableCounts[st.id] ?? 0}日
+                  </span>
+                </button>
+              );
+            })}
+          </div>
 
-            <tbody>
-              {staffList.map((staff) => {
-                let availDays = 0;
-                for (const d of days) {
-                  if (preferences[makeCellKey(staff.id, d.date)]?.type === 'available') {
-                    availDays++;
-                  }
+          {/* 選択中スタッフのヘッダー＋曜日一括ボタン */}
+          <div className="staff-calendar-header">
+            <div className="staff-calendar-nav">
+              <button
+                type="button"
+                className="icon-btn"
+                disabled={selectedStaffIndex <= 0}
+                onClick={() =>
+                  setSelectedStaffId(
+                    staffList[Math.max(0, selectedStaffIndex - 1)].id,
+                  )
                 }
+                aria-label="前のスタッフへ"
+              >
+                <ChevronLeft size={18} />
+              </button>
+
+              <div className="staff-calendar-person">
+                <div className="staff-calendar-name-line">
+                  <span
+                    className="staff-avatar-dot"
+                    style={{
+                      background:
+                        STAFF_COLORS[activeStaff.colorIndex % STAFF_COLORS.length],
+                    }}
+                  />
+                  <strong>{activeStaff.name}</strong>
+                  <span className={`badge badge-${activeStaff.employment}`}>
+                    {EMPLOYMENT_LABELS[activeStaff.employment]}
+                  </span>
+                </div>
+                <div className="staff-meta-row">
+                  {activeStaff.roles.map((r) => (
+                    <span key={r} className={`role-mini ${r}`}>
+                      {settings.roleLabels[r]}
+                    </span>
+                  ))}
+                  <span className="mono" style={{ fontSize: 11, color: 'var(--ink-secondary)' }}>
+                    希望 {staffAvailableCounts[activeStaff.id] ?? 0}日 / 上限{activeStaff.maxDaysPerMonth}日
+                  </span>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                className="icon-btn"
+                disabled={selectedStaffIndex >= staffList.length - 1}
+                onClick={() =>
+                  setSelectedStaffId(
+                    staffList[
+                      Math.min(staffList.length - 1, selectedStaffIndex + 1)
+                    ].id,
+                  )
+                }
+                aria-label="次のスタッフへ"
+              >
+                <ChevronRight size={18} />
+              </button>
+            </div>
+
+            <div className="staff-calendar-actions">
+              <button
+                id="btn-staff-bulk-weekday"
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() =>
+                  setBulkModal({
+                    staff: activeStaff,
+                    weekdays: [1, 2, 3, 4, 5],
+                    type: 'available',
+                    start: settings.openTime,
+                    end: settings.earlyEndTime,
+                  })
+                }
+              >
+                <CalendarRange size={14} />
+                曜日一括設定
+              </button>
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                onClick={() => handleFillStaffAvailable(activeStaff.id)}
+              >
+                すべて終日OK
+              </button>
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                onClick={() => handleClearStaff(activeStaff.id)}
+              >
+                すべて休み
+              </button>
+            </div>
+          </div>
+
+          {/* 7列月間カレンダー */}
+          <div className="month-cal-wrap">
+            <div className="month-cal-weekdays">
+              {WEEKDAYS.map((w, idx) => (
+                <div
+                  key={w}
+                  className={`month-cal-dow ${idx === 0 ? 'day-sun' : idx === 6 ? 'day-sat' : ''}`}
+                >
+                  {w}
+                </div>
+              ))}
+            </div>
+
+            <div className="month-cal-grid">
+              {Array.from({ length: leadingEmptyDays }).map((_, i) => (
+                <div key={`empty-${i}`} className="month-cal-empty" />
+              ))}
+
+              {days.map((day) => {
+                const pref = preferences[makeCellKey(activeStaff.id, day.date)];
+                const isBusy = settings.busyDates.includes(day.date);
+                const isRed = day.dayOfWeek === 0 || day.isHoliday;
+                const isBlue = day.dayOfWeek === 6 && !day.isHoliday;
+                const pillClass = classifyPrefStyle(pref);
+
                 return (
-                  <tr key={staff.id}>
-                    <td className="col-sticky-left">
-                      <div className="staff-cell-inner">
-                        <div className="staff-cell-top">
-                          <div className="staff-name-row">
-                            <span
-                              className="staff-avatar-dot"
-                              style={{
-                                background:
-                                  STAFF_COLORS[staff.colorIndex % STAFF_COLORS.length],
-                              }}
-                            />
-                            <span className="staff-name-text" title={staff.name}>
-                              {staff.name}
-                            </span>
-                          </div>
-                          <button
-                            type="button"
-                            className="icon-btn"
-                            title="曜日ごとにまとめて希望を設定"
-                            aria-label={`${staff.name}の曜日一括設定`}
-                            onClick={() =>
-                              setBulkModal({
-                                staff,
-                                weekdays: [1, 2, 3, 4, 5],
-                                type: 'available',
-                                start: settings.openTime,
-                                end: settings.earlyEndTime,
-                              })
-                            }
-                          >
-                            <CalendarRange size={14} />
-                          </button>
-                        </div>
-                        <div className="staff-meta-row">
-                          {staff.roles.map((r) => (
-                            <span key={r} className={`role-mini ${r}`}>
-                              {settings.roleLabels[r]}
-                            </span>
-                          ))}
-                          <span style={{ fontSize: 10, color: 'var(--ink-muted)' }}>
-                            上限{staff.maxDaysPerMonth}日
-                          </span>
-                        </div>
-                      </div>
-                    </td>
+                  <button
+                    key={day.date}
+                    type="button"
+                    className={`month-cal-cell ${isBusy ? 'is-busy' : ''}`}
+                    onClick={() => handleCellTapOrClick(activeStaff, day)}
+                  >
+                    <div className="month-cal-cell-top">
+                      <span
+                        className={`month-cal-daynum mono ${
+                          isRed ? 'day-sun' : isBlue ? 'day-sat' : ''
+                        }`}
+                      >
+                        {day.dayOfMonth}
+                      </span>
+                      {isBusy ? (
+                        <span className="cal-mini-tag busy">繁</span>
+                      ) : day.isHoliday ? (
+                        <span className="cal-mini-tag hol">祝</span>
+                      ) : null}
+                    </div>
 
-                    {days.map((day) => {
-                      const pref = preferences[makeCellKey(staff.id, day.date)];
-                      const isBusy = settings.busyDates.includes(day.date);
-                      const isRed = day.dayOfWeek === 0 || day.isHoliday;
-                      const isBlue = day.dayOfWeek === 6 && !day.isHoliday;
-                      const pillClass = classifyPrefStyle(pref);
-
-                      return (
-                        <td
-                          key={day.date}
-                          className={`pref-cell ${
-                            isBusy
-                              ? 'day-col-busy'
-                              : isRed
-                                ? 'day-col-weekend'
-                                : isBlue
-                                  ? 'day-col-sat'
-                                  : ''
-                          }`}
-                          onMouseDown={() => handleCellMouseDown(staff, day)}
-                          onMouseEnter={() => handleCellMouseEnter(staff, day)}
-                          onDoubleClick={() => openEditModal(staff, day)}
-                          title={
-                            pref?.type === 'available'
-                              ? `${staff.name} ${day.dayOfMonth}日: ${pref.start}〜${pref.end}${pref.note ? ` (${pref.note})` : ''}`
-                              : `${staff.name} ${day.dayOfMonth}日: 休み希望`
-                          }
-                        >
-                          <div className={`pref-pill ${pillClass}`}>
-                            {pref && pref.type === 'available' ? (
-                              <>
-                                <span className="shift-time-line">{pref.start}</span>
-                                <span className="shift-time-line">{pref.end}</span>
-                              </>
-                            ) : (
-                              <span>休</span>
-                            )}
-                          </div>
-                        </td>
-                      );
-                    })}
-
-                    <td className="col-summary" style={{ textAlign: 'center' }}>
-                      <div className="mono" style={{ fontWeight: 700, fontSize: 13 }}>
-                        {availDays}
-                        <span style={{ fontSize: 11, color: 'var(--ink-muted)', fontWeight: 400 }}>
-                          /{days.length}日
-                        </span>
-                      </div>
-                      <div style={{ fontSize: 10.5, color: 'var(--ink-secondary)' }}>
-                        出勤上限 {staff.maxDaysPerMonth}日
-                      </div>
-                    </td>
-                  </tr>
+                    <div className={`month-cal-badge ${pillClass}`}>
+                      {pref && pref.type === 'available' ? (
+                        <>
+                          <span className="mono">{pref.start}</span>
+                          <span className="mono">{pref.end}</span>
+                        </>
+                      ) : (
+                        <span>休</span>
+                      )}
+                    </div>
+                  </button>
                 );
               })}
-            </tbody>
+            </div>
+          </div>
 
-            <tfoot>
-              <tr>
-                <td className="col-sticky-left">
-                  <span style={{ color: 'var(--ink-secondary)' }}>出勤希望人数 / コア必要</span>
-                </td>
-                {days.map((day) => {
-                  const avail = availableCountByDate[day.date] ?? 0;
-                  const isBusy = settings.busyDates.includes(day.date);
-                  const need = isBusy
-                    ? settings.busyDemand.coreCount
-                    : day.isWeekend || day.isHoliday
-                      ? settings.weekendDemand.coreCount
-                      : settings.weekdayDemand.coreCount;
-                  const short = avail < need;
+          <div className="staff-calendar-footer">
+            <div style={{ fontSize: 12, color: 'var(--ink-secondary)' }}>
+              {selectedStaffIndex + 1} / {staffList.length} 名目（{activeStaff.name}）
+            </div>
+            <div style={{ display: 'flex', gap: 8 }}>
+              {selectedStaffIndex < staffList.length - 1 && (
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={() =>
+                    setSelectedStaffId(staffList[selectedStaffIndex + 1].id)
+                  }
+                >
+                  次のスタッフへ
+                  <ChevronRight size={14} />
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      ) : (
+        /* 全体一覧表（マトリクス）表示 */
+        <div className="matrix-card">
+          <div className="matrix-scroll">
+            <table className="matrix-table">
+              <thead>
+                <tr>
+                  <th className="col-sticky-left">
+                    <span>スタッフ（曜日一括）</span>
+                  </th>
+                  {days.map((day) => {
+                    const isBusy = settings.busyDates.includes(day.date);
+                    const isRed = day.dayOfWeek === 0 || day.isHoliday;
+                    const isBlue = day.dayOfWeek === 6 && !day.isHoliday;
+                    return (
+                      <th
+                        key={day.date}
+                        className={
+                          isBusy
+                            ? 'day-col-busy'
+                            : isRed
+                              ? 'day-col-weekend'
+                              : isBlue
+                                ? 'day-col-sat'
+                                : ''
+                        }
+                        title={day.holidayName ?? undefined}
+                      >
+                        <div className={`day-num ${isRed ? 'day-sun' : isBlue ? 'day-sat' : ''}`}>
+                          {day.dayOfMonth}
+                        </div>
+                        <div className={`day-dow ${isRed ? 'day-sun' : isBlue ? 'day-sat' : ''}`}>
+                          {day.weekdayLabel}
+                          {day.isHoliday ? '祝' : ''}
+                        </div>
+                        {isBusy && <div className="day-busy-tag">繁忙</div>}
+                      </th>
+                    );
+                  })}
+                  <th className="col-summary">希望日数</th>
+                </tr>
+              </thead>
+
+              <tbody>
+                {staffList.map((staff) => {
+                  const availDays = staffAvailableCounts[staff.id] ?? 0;
                   return (
-                    <td key={day.date}>
-                      <span className={short ? 'status-pill-warn' : 'status-pill-ok'}>
-                        {avail}/{need}
-                      </span>
-                    </td>
+                    <tr key={staff.id}>
+                      <td className="col-sticky-left">
+                        <div className="staff-cell-inner">
+                          <div className="staff-cell-top">
+                            <div className="staff-name-row">
+                              <span
+                                className="staff-avatar-dot"
+                                style={{
+                                  background:
+                                    STAFF_COLORS[staff.colorIndex % STAFF_COLORS.length],
+                                }}
+                              />
+                              <span className="staff-name-text" title={staff.name}>
+                                {staff.name}
+                              </span>
+                            </div>
+                            <button
+                              type="button"
+                              className="icon-btn"
+                              title="曜日ごとにまとめて希望を設定"
+                              aria-label={`${staff.name}の曜日一括設定`}
+                              onClick={() =>
+                                setBulkModal({
+                                  staff,
+                                  weekdays: [1, 2, 3, 4, 5],
+                                  type: 'available',
+                                  start: settings.openTime,
+                                  end: settings.earlyEndTime,
+                                })
+                              }
+                            >
+                              <CalendarRange size={14} />
+                            </button>
+                          </div>
+                          <div className="staff-meta-row">
+                            {staff.roles.map((r) => (
+                              <span key={r} className={`role-mini ${r}`}>
+                                {settings.roleLabels[r]}
+                              </span>
+                            ))}
+                            <span style={{ fontSize: 10, color: 'var(--ink-muted)' }}>
+                              上限{staff.maxDaysPerMonth}日
+                            </span>
+                          </div>
+                        </div>
+                      </td>
+
+                      {days.map((day) => {
+                        const pref = preferences[makeCellKey(staff.id, day.date)];
+                        const isBusy = settings.busyDates.includes(day.date);
+                        const isRed = day.dayOfWeek === 0 || day.isHoliday;
+                        const isBlue = day.dayOfWeek === 6 && !day.isHoliday;
+                        const pillClass = classifyPrefStyle(pref);
+
+                        return (
+                          <td
+                            key={day.date}
+                            className={`pref-cell ${
+                              isBusy
+                                ? 'day-col-busy'
+                                : isRed
+                                  ? 'day-col-weekend'
+                                  : isBlue
+                                    ? 'day-col-sat'
+                                    : ''
+                            }`}
+                            onPointerDown={(e) =>
+                              handleMatrixPointerDown(e, staff, day)
+                            }
+                            onPointerEnter={(e) =>
+                              handleMatrixPointerEnter(e, staff, day)
+                            }
+                            onClick={(e) => {
+                              // マウスの場合はonPointerDownで処理済み、タッチ/キーボード操作時に反映
+                              if (
+                                (e.nativeEvent as PointerEvent).pointerType ===
+                                'mouse'
+                              ) {
+                                return;
+                              }
+                              handleCellTapOrClick(staff, day);
+                            }}
+                            onDoubleClick={() => openEditModal(staff, day)}
+                            title={
+                              pref?.type === 'available'
+                                ? `${staff.name} ${day.dayOfMonth}日: ${pref.start}〜${pref.end}${pref.note ? ` (${pref.note})` : ''}`
+                                : `${staff.name} ${day.dayOfMonth}日: 休み希望`
+                            }
+                          >
+                            <div className={`pref-pill ${pillClass}`}>
+                              {pref && pref.type === 'available' ? (
+                                <>
+                                  <span className="shift-time-line">{pref.start}</span>
+                                  <span className="shift-time-line">{pref.end}</span>
+                                </>
+                              ) : (
+                                <span>休</span>
+                              )}
+                            </div>
+                          </td>
+                        );
+                      })}
+
+                      <td className="col-summary" style={{ textAlign: 'center' }}>
+                        <div className="mono" style={{ fontWeight: 700, fontSize: 13 }}>
+                          {availDays}
+                          <span style={{ fontSize: 11, color: 'var(--ink-muted)', fontWeight: 400 }}>
+                            /{days.length}日
+                          </span>
+                        </div>
+                        <div style={{ fontSize: 10.5, color: 'var(--ink-secondary)' }}>
+                          出勤上限 {staff.maxDaysPerMonth}日
+                        </div>
+                      </td>
+                    </tr>
                   );
                 })}
-                <td className="col-summary" style={{ textAlign: 'center', fontSize: 11 }}>
-                  <span style={{ color: 'var(--ink-secondary)' }}>目安チェック</span>
-                </td>
-              </tr>
-            </tfoot>
-          </table>
+              </tbody>
+
+              <tfoot>
+                <tr>
+                  <td className="col-sticky-left">
+                    <span style={{ color: 'var(--ink-secondary)' }}>出勤希望 / コア必要</span>
+                  </td>
+                  {days.map((day) => {
+                    const avail = availableCountByDate[day.date] ?? 0;
+                    const isBusy = settings.busyDates.includes(day.date);
+                    const need = isBusy
+                      ? settings.busyDemand.coreCount
+                      : day.isWeekend || day.isHoliday
+                        ? settings.weekendDemand.coreCount
+                        : settings.weekdayDemand.coreCount;
+                    const short = avail < need;
+                    return (
+                      <td key={day.date}>
+                        <span className={short ? 'status-pill-warn' : 'status-pill-ok'}>
+                          {avail}/{need}
+                        </span>
+                      </td>
+                    );
+                  })}
+                  <td className="col-summary" style={{ textAlign: 'center', fontSize: 11 }}>
+                    <span style={{ color: 'var(--ink-secondary)' }}>目安チェック</span>
+                  </td>
+                </tr>
+              </tfoot>
+            </table>
+          </div>
         </div>
+      )}
+
+      {/* 下部CTA */}
+      <div className="bottom-step-cta">
+        <button
+          id="btn-generate-schedule-bottom"
+          type="button"
+          className="btn btn-primary btn-lg mobile-full-btn"
+          onClick={onGenerateSchedule}
+        >
+          <Sparkles size={16} />
+          この希望でシフトを自動生成する
+        </button>
       </div>
 
       {/* 個別時間指定モーダル */}
@@ -591,7 +949,7 @@ export function PreferenceGrid({
             <div className="modal-body">
               <div className="field">
                 <span className="field-label">希望区分</span>
-                <div style={{ display: 'flex', gap: 8 }}>
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                   <button
                     type="button"
                     className={`btn btn-sm ${editingCell.type === 'available' ? 'btn-sage' : 'btn-secondary'}`}
@@ -731,7 +1089,7 @@ export function PreferenceGrid({
                         key={label}
                         type="button"
                         className={`btn btn-sm ${checked ? 'btn-primary' : 'btn-secondary'}`}
-                        style={{ minWidth: 42 }}
+                        style={{ minWidth: 40 }}
                         onClick={() => {
                           const next = checked
                             ? bulkModal.weekdays.filter((w) => w !== idx)
@@ -748,7 +1106,7 @@ export function PreferenceGrid({
 
               <div className="field">
                 <span className="field-label">設定内容</span>
-                <div style={{ display: 'flex', gap: 8 }}>
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                   <button
                     type="button"
                     className={`btn btn-sm ${bulkModal.type === 'available' ? 'btn-sage' : 'btn-secondary'}`}

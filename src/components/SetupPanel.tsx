@@ -2,6 +2,7 @@ import {
   ArrowRight,
   CalendarHeart,
   Clock,
+  Lightbulb,
   Plus,
   Trash2,
   Users,
@@ -37,6 +38,7 @@ interface SetupPanelProps {
   onUpdateSettings: (next: StoreSettings) => void;
   onUpdateStaffList: (next: Staff[]) => void;
   onProceedToPreferences: () => void;
+  onOpenGuide: () => void;
 }
 
 export function SetupPanel({
@@ -46,6 +48,7 @@ export function SetupPanel({
   onUpdateSettings,
   onUpdateStaffList,
   onProceedToPreferences,
+  onOpenGuide,
 }: SetupPanelProps) {
   const updateDemand = (
     tier: 'weekdayDemand' | 'weekendDemand' | 'busyDemand',
@@ -115,19 +118,55 @@ export function SetupPanel({
     onUpdateStaffList(staffList.filter((st) => st.id !== id));
   };
 
+  const demandTiers = [
+    ['weekdayDemand', '平日'],
+    ['weekendDemand', '土日祝'],
+    ['busyDemand', '繁忙日（指定）'],
+  ] as const;
+
+  const demandFields: Array<{ key: keyof DayDemand; label: string; sub?: string }> = [
+    { key: 'openCount', label: '早番帯', sub: `〜${settings.coreStartTime}` },
+    {
+      key: 'coreCount',
+      label: 'コア帯',
+      sub: `${settings.coreStartTime}〜${settings.coreEndTime}`,
+    },
+    { key: 'closeCount', label: '遅番帯', sub: `${settings.coreEndTime}〜` },
+    { key: 'minPrimary', label: `${settings.roleLabels.primary || '担当A'}最低` },
+    { key: 'minSecondary', label: `${settings.roleLabels.secondary || '担当B'}最低` },
+  ];
+
   return (
     <section aria-label="店舗とスタッフの設定">
+      {/* ワンポイントガイドバー */}
+      <div className="step-guide-banner">
+        <div className="step-guide-text">
+          <Lightbulb size={16} className="step-guide-icon" />
+          <span>
+            <strong>STEP 1：</strong>
+            お店の営業時間・必要人数とスタッフを確認したら「次へ：勤務希望を入力」へ進みましょう。
+          </span>
+        </div>
+        <button
+          type="button"
+          className="step-guide-link"
+          onClick={onOpenGuide}
+        >
+          詳しい使い方を見る
+        </button>
+      </div>
+
       <div className="page-intro">
         <div>
           <h2>店舗ルールとスタッフの設定</h2>
           <p>
-            営業時間・平日と土日祝の必要人数・担当ポジションを設定します。データはお使いのブラウザ内のみで処理され、外部に保存されません。
+            営業時間・必要人数・担当ポジションを設定します。データはブラウザ内のみで処理され、外部に保存されません。
           </p>
         </div>
         <button
           id="btn-goto-preferences"
           type="button"
-          className="btn btn-primary btn-lg"
+          className="btn btn-primary btn-lg mobile-full-btn"
           onClick={onProceedToPreferences}
         >
           次へ：勤務希望を入力
@@ -135,7 +174,7 @@ export function SetupPanel({
         </button>
       </div>
 
-      <div className="setup-grid">
+      <div className="setup-grid" id="tour-store-hours">
         {/* 店舗基本設定 */}
         <div className="card">
           <div className="card-header">
@@ -145,11 +184,11 @@ export function SetupPanel({
                 営業時間・シフト時間帯ルール
               </h3>
               <p className="card-subtitle">
-                準備・片付けを含む店舗のシフト枠とピーク時間帯を指定します
+                準備・片付けを含むシフト枠とピーク時間帯を指定します
               </p>
             </div>
           </div>
-          <div className="card-body" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+          <div className="card-body setup-form-stack">
             <div className="field">
               <label className="field-label" htmlFor="input-store-name">
                 店舗名（CSVファイル名・ヘッダーに使用）
@@ -210,7 +249,7 @@ export function SetupPanel({
             <div className="form-grid-2">
               <div className="field">
                 <label className="field-label" htmlFor="select-core-start">
-                  コアタイム開始（ピーク時間帯）
+                  コアタイム開始（ピーク帯）
                 </label>
                 <select
                   id="select-core-start"
@@ -303,7 +342,7 @@ export function SetupPanel({
 
             <div className="field">
               <span className="field-label">
-                担当ポジション名（店舗の業務に合わせて自由に変更できます）
+                担当ポジション名（お店の業務に合わせて変更できます）
               </span>
               <div className="form-grid-3">
                 <input
@@ -337,9 +376,9 @@ export function SetupPanel({
             </div>
 
             <div className="toggle-row">
-              <div>
+              <div style={{ minWidth: 0 }}>
                 <div style={{ fontWeight: 600, fontSize: 13 }}>
-                  休憩時間の自動計算（労働基準法準拠）
+                  休憩時間の自動計算（労基法準拠）
                 </div>
                 <div style={{ fontSize: 11.5, color: 'var(--ink-secondary)' }}>
                   6時間超で45分・8時間超で60分の休憩を自動控除して実働時間を算出
@@ -376,75 +415,91 @@ export function SetupPanel({
             </div>
           </div>
           <div className="card-body">
-            <table className="demand-table">
-              <thead>
-                <tr>
-                  <th>営業区分</th>
-                  <th>
-                    早番帯
-                    <div style={{ fontSize: 10, fontWeight: 400 }}>
-                      〜{settings.coreStartTime}
-                    </div>
-                  </th>
-                  <th>
-                    コア帯
-                    <div style={{ fontSize: 10, fontWeight: 400 }}>
-                      {settings.coreStartTime}〜{settings.coreEndTime}
-                    </div>
-                  </th>
-                  <th>
-                    遅番帯
-                    <div style={{ fontSize: 10, fontWeight: 400 }}>
-                      {settings.coreEndTime}〜
-                    </div>
-                  </th>
-                  <th>{settings.roleLabels.primary || '担当A'}最低</th>
-                  <th>{settings.roleLabels.secondary || '担当B'}最低</th>
-                </tr>
-              </thead>
-              <tbody>
-                {(
-                  [
-                    ['weekdayDemand', '平日'],
-                    ['weekendDemand', '土日祝'],
-                    ['busyDemand', '繁忙日（指定）'],
-                  ] as const
-                ).map(([tier, label]) => (
-                  <tr key={tier}>
-                    <td style={{ fontWeight: 600 }}>
-                      {tier === 'busyDemand' ? (
-                        <span className="badge badge-busy">{label}</span>
-                      ) : (
-                        label
-                      )}
-                    </td>
-                    {(
-                      [
-                        'openCount',
-                        'coreCount',
-                        'closeCount',
-                        'minPrimary',
-                        'minSecondary',
-                      ] as const
-                    ).map((field) => (
-                      <td key={field}>
-                        <input
-                          type="number"
-                          min={0}
-                          max={20}
-                          className="input input-sm input-number"
-                          value={settings[tier][field]}
-                          aria-label={`${label} ${field}`}
-                          onChange={(e) =>
-                            updateDemand(tier, field, e.target.value)
-                          }
-                        />
-                      </td>
+            {/* PC用テーブル表示 */}
+            <div className="desktop-only-block">
+              <table className="demand-table">
+                <thead>
+                  <tr>
+                    <th>営業区分</th>
+                    {demandFields.map((f) => (
+                      <th key={f.key}>
+                        {f.label}
+                        {f.sub && (
+                          <div style={{ fontSize: 10, fontWeight: 400 }}>{f.sub}</div>
+                        )}
+                      </th>
                     ))}
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody>
+                  {demandTiers.map(([tier, label]) => (
+                    <tr key={tier}>
+                      <td style={{ fontWeight: 600, whiteSpace: 'nowrap' }}>
+                        {tier === 'busyDemand' ? (
+                          <span className="badge badge-busy">{label}</span>
+                        ) : (
+                          label
+                        )}
+                      </td>
+                      {demandFields.map((field) => (
+                        <td key={field.key}>
+                          <input
+                            type="number"
+                            min={0}
+                            max={20}
+                            className="input input-sm input-number"
+                            value={settings[tier][field.key]}
+                            aria-label={`${label} ${field.label}`}
+                            onChange={(e) =>
+                              updateDemand(tier, field.key, e.target.value)
+                            }
+                          />
+                        </td>
+                      ))}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+
+            {/* スマホ用カード表示（横はみ出しゼロ） */}
+            <div className="mobile-only-block demand-cards-mobile">
+              {demandTiers.map(([tier, label]) => (
+                <div key={tier} className="demand-mobile-card">
+                  <div className="demand-mobile-card-title">
+                    {tier === 'busyDemand' ? (
+                      <span className="badge badge-busy">{label}</span>
+                    ) : (
+                      <strong>{label}</strong>
+                    )}
+                  </div>
+                  <div className="demand-mobile-grid">
+                    {demandFields.map((field) => (
+                      <label key={field.key} className="demand-mobile-field">
+                        <span className="demand-mobile-label">
+                          {field.label}
+                          {field.sub && <small>{field.sub}</small>}
+                        </span>
+                        <div className="demand-mobile-input-row">
+                          <input
+                            type="number"
+                            min={0}
+                            max={20}
+                            className="input input-sm input-number"
+                            value={settings[tier][field.key]}
+                            aria-label={`${label} ${field.label}`}
+                            onChange={(e) =>
+                              updateDemand(tier, field.key, e.target.value)
+                            }
+                          />
+                          <span className="unit-text">名</span>
+                        </div>
+                      </label>
+                    ))}
+                  </div>
+                </div>
+              ))}
+            </div>
 
             <div style={{ marginTop: 16 }}>
               <div
@@ -452,10 +507,12 @@ export function SetupPanel({
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'space-between',
+                  gap: 8,
+                  flexWrap: 'wrap',
                 }}
               >
                 <span className="field-label">
-                  繁忙日の個別指定（クリックで切替・選択中 {settings.busyDates.length}日）
+                  繁忙日の個別指定（タップで切替・選択中 {settings.busyDates.length}日）
                 </span>
                 {settings.busyDates.length > 0 && (
                   <button
@@ -499,7 +556,7 @@ export function SetupPanel({
       </div>
 
       {/* スタッフ一覧管理 */}
-      <div className="card">
+      <div className="card" id="tour-staff-list">
         <div className="card-header">
           <div>
             <h3 className="card-title">
@@ -521,7 +578,8 @@ export function SetupPanel({
           </button>
         </div>
 
-        <div className="staff-table-wrap">
+        {/* PC用テーブル表示 */}
+        <div className="staff-table-wrap desktop-only-block">
           <table className="staff-table">
             <thead>
               <tr>
@@ -549,7 +607,6 @@ export function SetupPanel({
                       <input
                         type="text"
                         className="input input-sm"
-                        style={{ width: '100%' }}
                         value={staff.name}
                         aria-label="スタッフ名"
                         onChange={(e) =>
@@ -611,7 +668,7 @@ export function SetupPanel({
                           })
                         }
                       />
-                      <span style={{ fontSize: 12, color: 'var(--ink-secondary)', whiteSpace: 'nowrap' }}>日</span>
+                      <span className="unit-text">日</span>
                     </div>
                   </td>
                   <td>
@@ -632,7 +689,7 @@ export function SetupPanel({
                           })
                         }
                       />
-                      <span style={{ fontSize: 12, color: 'var(--ink-secondary)', whiteSpace: 'nowrap' }}>連勤</span>
+                      <span className="unit-text">連勤</span>
                     </div>
                   </td>
                   <td>
@@ -654,7 +711,7 @@ export function SetupPanel({
                           })
                         }
                       />
-                      <span style={{ fontSize: 12, color: 'var(--ink-secondary)', whiteSpace: 'nowrap' }}>時間</span>
+                      <span className="unit-text">時間</span>
                     </div>
                   </td>
                   <td>
@@ -674,6 +731,167 @@ export function SetupPanel({
             </tbody>
           </table>
         </div>
+
+        {/* スマホ用スタッフカード一覧（横スクロール不要・全項目一目で編集可能） */}
+        <div className="mobile-only-block staff-cards-mobile">
+          {staffList.map((staff) => (
+            <div key={staff.id} className="staff-mobile-card">
+              <div className="staff-mobile-top">
+                <span
+                  className="staff-avatar-dot"
+                  style={{
+                    background:
+                      STAFF_COLORS[staff.colorIndex % STAFF_COLORS.length],
+                  }}
+                />
+                <input
+                  type="text"
+                  className="input input-sm staff-mobile-name"
+                  value={staff.name}
+                  aria-label="スタッフ名"
+                  onChange={(e) =>
+                    handleUpdateStaff(staff.id, { name: e.target.value })
+                  }
+                />
+                <select
+                  className="select select-sm staff-mobile-emp"
+                  value={staff.employment}
+                  aria-label={`${staff.name}の雇用区分`}
+                  onChange={(e) => {
+                    const emp = e.target.value as EmploymentType;
+                    handleUpdateStaff(staff.id, {
+                      employment: emp,
+                      maxDaysPerMonth: emp === 'fulltime' ? 21 : 15,
+                      maxHoursPerDay: emp === 'fulltime' ? 8 : 6,
+                    });
+                  }}
+                >
+                  <option value="fulltime">社員</option>
+                  <option value="parttime">パート</option>
+                </select>
+                <button
+                  type="button"
+                  className="icon-btn btn-danger-ghost"
+                  disabled={staffList.length <= 1}
+                  onClick={() => handleDeleteStaff(staff.id)}
+                  aria-label={`${staff.name}を削除`}
+                >
+                  <Trash2 size={16} />
+                </button>
+              </div>
+
+              <div className="staff-mobile-roles">
+                <span className="staff-mobile-sub-label">担当：</span>
+                <div className="role-chip-group">
+                  {ALL_ROLES.map((role) => {
+                    const active = staff.roles.includes(role);
+                    return (
+                      <button
+                        key={role}
+                        type="button"
+                        className={`role-chip role-${role} ${active ? 'active' : ''}`}
+                        onClick={() => handleToggleRole(staff, role)}
+                      >
+                        {settings.roleLabels[role]}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="staff-mobile-limits">
+                <label className="staff-limit-box">
+                  <span>月間上限</span>
+                  <div className="staff-limit-input">
+                    <input
+                      type="number"
+                      min={1}
+                      max={31}
+                      className="input input-sm input-number"
+                      value={staff.maxDaysPerMonth}
+                      onChange={(e) =>
+                        handleUpdateStaff(staff.id, {
+                          maxDaysPerMonth: Math.max(
+                            1,
+                            Math.min(31, Number(e.target.value) || 1),
+                          ),
+                        })
+                      }
+                    />
+                    <small>日</small>
+                  </div>
+                </label>
+
+                <label className="staff-limit-box">
+                  <span>最大連勤</span>
+                  <div className="staff-limit-input">
+                    <input
+                      type="number"
+                      min={1}
+                      max={12}
+                      className="input input-sm input-number"
+                      value={staff.maxConsecutiveDays}
+                      onChange={(e) =>
+                        handleUpdateStaff(staff.id, {
+                          maxConsecutiveDays: Math.max(
+                            1,
+                            Math.min(12, Number(e.target.value) || 1),
+                          ),
+                        })
+                      }
+                    />
+                    <small>連</small>
+                  </div>
+                </label>
+
+                <label className="staff-limit-box">
+                  <span>1日上限</span>
+                  <div className="staff-limit-input">
+                    <input
+                      type="number"
+                      min={3}
+                      max={12}
+                      step={0.5}
+                      className="input input-sm input-number"
+                      value={staff.maxHoursPerDay}
+                      onChange={(e) =>
+                        handleUpdateStaff(staff.id, {
+                          maxHoursPerDay: Math.max(
+                            3,
+                            Math.min(12, Number(e.target.value) || 6),
+                          ),
+                        })
+                      }
+                    />
+                    <small>h</small>
+                  </div>
+                </label>
+              </div>
+            </div>
+          ))}
+
+          <button
+            type="button"
+            className="btn btn-secondary mobile-full-btn"
+            onClick={handleAddStaff}
+          >
+            <Plus size={15} />
+            スタッフを追加する
+          </button>
+        </div>
+      </div>
+
+      {/* 下部アクションバー（スマホ・長画面でもスクロール後にすぐ次へ進める） */}
+      <div className="bottom-step-cta">
+        <button
+          id="btn-goto-preferences-bottom"
+          type="button"
+          className="btn btn-primary btn-lg mobile-full-btn"
+          onClick={onProceedToPreferences}
+        >
+          設定完了！次へ：勤務希望を入力
+          <ArrowRight size={16} />
+        </button>
       </div>
     </section>
   );
